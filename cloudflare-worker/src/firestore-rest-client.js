@@ -63,7 +63,13 @@ export function createFirestoreRestClient({
       try {
         data = JSON.parse(text);
       } catch {
-        throw new Error("Firestore REST returned invalid JSON");
+        // Firestore streaming REST methods (batchGet/runQuery) may return
+        // newline-delimited JSON rather than one JSON document.
+        try {
+          data = text.split(/\\r?\\n/).filter(Boolean).map(line => JSON.parse(line));
+        } catch {
+          throw new Error("Firestore REST returned invalid JSON");
+        }
       }
     }
     if (!response.ok) {
@@ -83,10 +89,27 @@ export function createFirestoreRestClient({
       });
     },
 
-    getDocument(documentPath, transaction) {
+    async getDocument(documentPath, transaction) {
       const path = requiredString(documentPath, "documentPath");
       const tx = requiredString(transaction, "transaction");
-      return request("/" + encodePath(path), { transaction: tx });
+      const documentName = documentsRoot + "/" + encodePath(path);
+
+      // The Firestore Emulator has a known hang in GET documents/{id}?transaction=...
+      // Use the supported batchGet transaction selector for both emulator and production.
+      const result = await request(":batchGet", {
+        method: "POST",
+        body: { documents: [documentName], transaction: tx }
+      });
+      const rows = Array.isArray(result) ? result : [result];
+      const found = rows.find(row => row?.found)?.found;
+      if (found) return found;
+      if (rows.some(row => row?.missing)) {
+        const error = new Error("Firestore document was not found");
+        error.status = 404;
+        error.firestoreStatus = "NOT_FOUND";
+        throw error;
+      }
+      throw new Error("Firestore batchGet returned no document result");
     },
 
     runQuery(structuredQuery, transaction) {
