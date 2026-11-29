@@ -65,6 +65,19 @@ export function validateIdentityClaims({
 }
 
 /**
+ * Approval only: current Moshtariar Functions require the vendor to be approved
+ * before a pending booking can be approved. Rejection/cancellation do not share
+ * this restriction, so do not put it in the generic manager authorization.
+ */
+export function assertVendorApprovedForBookingApproval(vendor) {
+  if (!vendor || vendor.status !== "approved") {
+    const error = new Error("vendor is not approved");
+    error.code = "FAILED_PRECONDITION";
+    throw error;
+  }
+}
+
+/**
  * Authorize a manager/admin against freshly-read Firestore documents.
  * Documents must be fetched server-side for this request; never trust client copies.
  */
@@ -79,11 +92,6 @@ export function authorizeBookingManagerContext({ identity, user, vendor, booking
   if (!vendor || !booking || booking.vendorId == null) {
     const error = new Error("booking or vendor not found");
     error.code = "NOT_FOUND";
-    throw error;
-  }
-  if (vendor.status !== "approved") {
-    const error = new Error("vendor is not approved");
-    error.code = "FAILED_PRECONDITION";
     throw error;
   }
 
