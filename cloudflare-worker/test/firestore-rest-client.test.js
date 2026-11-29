@@ -45,7 +45,7 @@ test("runs Firestore REST transaction requests with one transaction ID", async (
   }
   assert.equal(JSON.parse(calls[1].init.body).transaction, "tx-123");
   assert.deepEqual(JSON.parse(calls[1].init.body).documents, [
-    "https://firestore.googleapis.com/v1/projects/moshtariar-test-2026/databases/(default)/documents/vendors/vendor-1"
+    "projects/moshtariar-test-2026/databases/(default)/documents/vendors/vendor-1"
   ]);
   assert.equal(JSON.parse(calls[2].init.body).transaction, "tx-123");
   assert.equal(JSON.parse(calls[3].init.body).transaction, "tx-123");
