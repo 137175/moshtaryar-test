@@ -45,7 +45,11 @@ async function setup() {
     nowSeconds: NOW,
     ...overrides
   });
-  return { ...accessSigner, ...firebaseSigner, accessToken, firebaseIdToken, verify, accessClaims, firebaseClaims };
+  return {
+    accessPrivateKey: accessSigner.privateKey,
+    firebasePrivateKey: firebaseSigner.privateKey,
+    accessToken, firebaseIdToken, verify, accessClaims, firebaseClaims
+  };
 }
 
 test("verifies both RSA signatures and returns the bound identity", async () => {
@@ -72,12 +76,12 @@ test("rejects a Firebase token signed by an untrusted key", async () => {
 
 test("rejects wrong issuer, audience, expired tokens and mismatched emails", async () => {
   const ctx = await setup();
-  const wrongIssuer = await signToken(ctx.privateKey, "access-key-1", {
+  const wrongIssuer = await signToken(ctx.accessPrivateKey, "access-key-1", {
     ...ctx.accessClaims, iss: "https://attacker.example"
   });
   await assert.rejects(() => ctx.verify({ accessToken: wrongIssuer }));
 
-  const wrongAudience = await signToken(ctx.privateKey, "access-key-1", {
+  const wrongAudience = await signToken(ctx.accessPrivateKey, "access-key-1", {
     ...ctx.accessClaims, aud: "other-app"
   });
   await assert.rejects(() => ctx.verify({ accessToken: wrongAudience }));
@@ -85,10 +89,10 @@ test("rejects wrong issuer, audience, expired tokens and mismatched emails", asy
   const expired = await new SignJWT(ctx.firebaseClaims)
     .setProtectedHeader({ alg: "RS256", kid: "firebase-key-1" })
     .setIssuedAt(NOW - 600).setExpirationTime(NOW - 1)
-    .sign(ctx.privateKey);
+    .sign(ctx.firebasePrivateKey);
   await assert.rejects(() => ctx.verify({ firebaseIdToken: expired }));
 
-  const mismatchedFirebase = await signToken(ctx.privateKey, "firebase-key-1", {
+  const mismatchedFirebase = await signToken(ctx.firebasePrivateKey, "firebase-key-1", {
     ...ctx.firebaseClaims, email: "different@example.com"
   });
   await assert.rejects(() => ctx.verify({ firebaseIdToken: mismatchedFirebase }));
