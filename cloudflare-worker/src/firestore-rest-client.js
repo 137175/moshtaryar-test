@@ -92,7 +92,8 @@ export function createFirestoreRestClient({
     getDocument(documentPath, transaction) {
       const path = requiredString(documentPath, "documentPath");
       const tx = requiredString(transaction, "transaction");
-      const documentName = documentsRoot + "/" + encodePath(path);
+      const documentName = "projects/" + encodeURIComponent(project) +
+        "/databases/" + encodeURIComponent(database) + "/documents/" + encodePath(path);
 
       // The Firestore Emulator has a known hang in GET documents/{id}?transaction=...
       // Use the supported batchGet transaction selector for both emulator and production.
