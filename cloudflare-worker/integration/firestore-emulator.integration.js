@@ -98,7 +98,8 @@ test("Firestore Emulator serializes concurrent approvals when the shared day loc
   const client = createFirestoreRestClient({
     projectId,
     apiRoot,
-    getAccessToken: async () => "owner"
+    getAccessToken: async () => "owner",
+    fetchImpl: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(12000) })
   });
   const identity = {
     firebaseUid: managerUid,
@@ -112,8 +113,15 @@ test("Firestore Emulator serializes concurrent approvals when the shared day loc
 
   const succeeded = outcomes.filter(item => item.status === "fulfilled");
   const failed = outcomes.filter(item => item.status === "rejected");
-  assert.equal(succeeded.length, 1, JSON.stringify(outcomes));
-  assert.equal(failed.length, 1, JSON.stringify(outcomes));
+  const outcomeDetails = outcomes.map((item, index) => item.status === "fulfilled"
+    ? { bookingId: bookingIds[index], status: item.status, value: item.value }
+    : { bookingId: bookingIds[index], status: item.status, error: {
+        name: item.reason?.name, message: item.reason?.message,
+        code: item.reason?.code, status: item.reason?.status,
+        firestoreStatus: item.reason?.firestoreStatus
+      } });
+  assert.equal(succeeded.length, 1, JSON.stringify(outcomeDetails));
+  assert.equal(failed.length, 1, JSON.stringify(outcomeDetails));
 
   const [bookingA, bookingB, lock] = await Promise.all([
     emulatorRequest(`bookings/${bookingIds[0]}`),
