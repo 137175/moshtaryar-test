@@ -4,7 +4,7 @@ const MIN_SERVICE_DURATION = 5;
 const MAX_SERVICE_DURATION = 720;
 
 export function toMinutes(value) {
-  if (typeof value !== "string" || !/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(value)) {
+  if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
     throw new TypeError("time must be HH:MM");
   }
   const [hours, minutes] = value.split(":").map(Number);
