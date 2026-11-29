@@ -59,4 +59,4 @@ jobs:
           --only auth,firestore,functions
           "node functions/emulator-concurrency-test.js &&
           node functions/emulator-booking-policy-test.js &&
-          GCLOUD_PROJECT=demo-moshtariar-emulator node --test cloudflare-worker/test/firestore-emulator.integration.test.js"
+          GCLOUD_PROJECT=demo-moshtariar-emulator node --test cloudflare-worker/integration/firestore-emulator.integration.js"
