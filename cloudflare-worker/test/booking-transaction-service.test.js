@@ -88,6 +88,25 @@ test("does not commit when the vendor is not approved", async () => {
   assert.ok(calls.some(call => Array.isArray(call) && call[0] === "rollback"));
 });
 
+test("rejects malformed booking dates before deriving or reading a lock path", async () => {
+  const { client, calls } = fixture();
+  const originalGet = client.getDocument;
+  client.getDocument = async (path, tx) => {
+    const result = await originalGet(path, tx);
+    if (path === "bookings/b-1") {
+      return { ...result, fields: { ...result.fields, date: value("2026/11/30") } };
+    }
+    return result;
+  };
+  await assert.rejects(
+    approveBookingWithFirestore({ client, projectId: "demo-project", identity, bookingId: "b-1" }),
+    error => error.code === "FAILED_PRECONDITION"
+  );
+  assert.ok(!calls.some(call => Array.isArray(call) && call[0] === "get" &&
+    call[1].startsWith("bookingLocks/")));
+  assert.ok(calls.some(call => Array.isArray(call) && call[0] === "rollback"));
+});
+
 test("rejects invalid IDs before opening a transaction", async () => {
   const { client, calls } = fixture();
   await assert.rejects(
