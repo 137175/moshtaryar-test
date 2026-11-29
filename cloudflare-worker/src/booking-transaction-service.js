@@ -93,9 +93,17 @@ export async function approveBookingWithFirestore({ client, projectId, identity,
     const booking = documentData(bookingDocument);
     const vendorId = safeId(booking.vendorId, "booking.vendorId");
 
+    const lockId = `${vendorId}__${booking.date}`;
+    const lockPath = `bookingLocks/${lockId}`;
     const [userDocument, vendorDocument] = await Promise.all([
       client.getDocument(`users/${safeId(identity?.firebaseUid, "identity.firebaseUid")}`, transaction),
-      client.getDocument(`vendors/${vendorId}`, transaction)
+      client.getDocument(`vendors/${vendorId}`, transaction),
+      // Read the shared lock in the same transaction before writing it. This
+      // makes competing approvals for the same vendor/day contend on one doc.
+      client.getDocument(lockPath, transaction).catch(error => {
+        if (error?.status === 404) return null;
+        throw error;
+      })
     ]);
     const user = documentData(userDocument);
     const vendor = documentData(vendorDocument);
@@ -119,7 +127,6 @@ export async function approveBookingWithFirestore({ client, projectId, identity,
 
     const plan = planBookingApproval({ identity, user, vendor, booking, existingBookings });
     const bookingName = `${root}/bookings/${encodeURIComponent(id)}`;
-    const lockId = `${vendorId}__${booking.date}`;
     const lockName = `${root}/bookingLocks/${encodeURIComponent(lockId)}`;
 
     const bookingFields = {
