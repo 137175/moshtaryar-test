@@ -1,77 +1,64 @@
-# Moshtariar Cloudflare Worker prototype — security gate
+# Moshtariar Cloudflare Worker prototype
 
-Status: isolated logic prototype only. It is not connected to Firebase and has no privileged operations.
+Status: **isolated transactional prototype; not deployed and not connected to Firebase**.
 
-## What is in this branch
+## Verified on 2026-11-29
 
-- `src/booking-core.js`: pure time parsing and overlap checks against approved bookings.
-- `src/index.js`: Worker shell with a health endpoint; all other routes return HTTP 501.
-- `test/booking-core.test.js`: Node unit tests for invalid times, overlapping intervals, adjacent intervals, date/status filtering, and midnight boundary.
-- `wrangler.toml`: local Worker metadata only; no routes, secrets, or production bindings.
-- `functions/emulator-booking-policy-test.js`: isolated emulator checks for duration-aware overlap, adjacent slots, rejection without locks, and authorization boundaries.
-- `.github/workflows/worker-prototype-tests.yml`: CI test workflow.
+GitHub Actions run [46240724038](https://github.com/137175/moshtaryar-test/actions/runs/46240724038), commit `cdd4bbb284347f35219dbd5cbbb40644fbfe9f5c`, completed successfully:
 
-Run tests locally with Node.js 22:
+- `worker-unit-tests`: success.
+- `firebase-emulator-concurrency`: success.
 
-```sh
-npm --prefix cloudflare-worker test
-```
+The Worker unit suite includes isolated tests for:
+- booking time/overlap policy and service duration;
+- verified Access/Firebase identity-claim policy;
+- Firestore REST transaction transport using mocked fetch;
+- transactional approval planning and booking/day-lock writes;
+- rejection of pending bookings;
+- customer/manager cancellation and lock-entry release.
 
-## Verified starting points from the existing app
+The Firebase Emulator job separately verifies the existing callable-functions concurrency policy. These are **two separate test suites**; the Worker transaction service tests use a fake Firestore client. The successful run does not prove that the Worker is connected to Firestore Emulator or real Firestore.
 
-- The existing Firebase callable implementation is in `functions/index.js`.
-- `approveBooking` uses a Firestore transaction, checks confirmed bookings for the vendor/date, and writes a day lock.
-- `cancelBooking` updates the booking and removes its entry from the day lock in a transaction.
-- `firestore.rules.candidate` denies client writes to booking status and bookingLocks.
-- The Firebase project is on Spark; the Firebase console Functions page says a billing account/Blaze upgrade is required.
-- The current admin client calls Firebase callable functions in `admin.html`; it does not call a Cloudflare Worker.
+## Current implementation
 
-## Important limitation
+- `src/booking-core.js`: pure time parsing and overlap checks.
+- `src/identity-token-verifier.js`: cryptographic token verification primitives.
+- `src/auth-policy.js`: claim validation and authorization policy; it expects signatures to have been verified by its caller.
+- `src/firestore-rest-client.js`: Firestore REST transaction transport with injected OAuth token provider and fetch implementation.
+- `src/booking-transaction-policy.js`: pure approval planner.
+- `src/booking-transaction-service.js`: transaction service functions for approval, rejection, and cancellation.
+- `src/index.js`: Worker shell only; privileged request routes are not wired to these modules and still return HTTP 501.
+- `test/`: isolated unit tests; Firestore service tests use fake clients.
 
-These unit tests verify only pure interval logic. They do NOT prove database transaction atomicity, simultaneous-request safety, Firebase token verification, user authorization, or real Firestore integration. The current Worker intentionally returns 501 for privileged routes.
+## Important limitations
 
-## Security requirements before a real integration
+- No end-to-end Worker-to-Firestore Emulator test exists yet.
+- No real Google STS / Workload Identity Federation token exchange has been proven.
+- No OAuth token provider is wired into the Worker.
+- The Worker request handler does not yet invoke the transaction services.
+- No Cloudflare Worker deployment, Firebase deployment, or real Firestore write has been performed.
+- No production data, Firestore rules, or main branch were changed.
 
-A future authenticated Worker would need to:
-1. Verify Firebase Authentication ID tokens on every request (signature, issuer, audience, expiry, and subject).
-2. Read the user's Firestore profile and vendor record before authorizing any action.
-3. Permit only the intended manager/owner or super-admin role for that vendor.
-4. Perform approval/rejection/cancellation using a Firestore REST transaction.
-5. Re-read all confirmed bookings for the vendor/date inside the transaction, reject overlapping intervals, and atomically update booking and lock documents.
-6. Never trust role, vendorId, duration, date, or status supplied by the browser without re-reading authoritative Firestore data.
-7. Keep server credentials in Cloudflare Worker Secrets only. Never commit credentials or expose them to browser code.
-8. Apply strict CORS, method/path allowlists, request validation, and rate limiting.
+## Next stage
 
-A service-account credential has privileged access and can bypass Firestore Security Rules. The Worker would therefore have to independently enforce all authorization and data-integrity rules. Do not deploy until the credential model and least-privilege IAM permissions have been reviewed. Prefer short-lived credentials or a safer Google-supported identity mechanism where feasible.
+Build a **local-only end-to-end integration test** that exercises the Worker request handler, identity verification boundary, Firestore REST adapter, and Firebase Emulator using disposable test data. Keep credentials injected in tests; do not provision cloud resources, enable billing, deploy, or access the real project. First inspect and test Firestore REST transaction semantics (including concurrent creation of a previously missing vendor/day lock). Do not mark the integration complete until the emulator-backed test proves the expected behavior.
 
-Cloudflare Workers Free documents a daily request quota and a per-invocation CPU limit. This prototype has not been deployed or measured against those limits.
+## Security gates before any real connection
 
-## Required integration tests before any real connection
+1. Verify both identity tokens cryptographically and validate issuer, audience, expiry, subject, and verified email.
+2. Read authoritative user, vendor, and booking documents server-side for every action.
+3. Permit only the intended manager/owner or super-admin for that vendor; customers may cancel only their own bookings.
+4. Re-read all confirmed bookings for the vendor/date inside the transaction and atomically update booking and lock documents.
+5. Never trust role, vendorId, duration, date, or status supplied by the browser without re-reading authoritative Firestore data.
+6. Keep credentials out of Git, source files, logs, chat, and browser code.
+7. A service-account credential can bypass Firestore Security Rules; independently enforce every authorization and data-integrity invariant and review least-privilege IAM.
+8. Apply strict CORS, method/path allowlists, request validation, and rate limiting before deployment.
 
-- Two simultaneous approvals for the same vendor/date/time: exactly one succeeds.
-- Overlapping intervals with different service durations: second approval fails.
-- Adjacent non-overlapping intervals: both succeed.
-- Rejected pending booking creates no lock.
-- Customers and managers of other vendors cannot approve bookings.
-- Overlapping intervals with different service durations: second approval fails.
-- Adjacent non-overlapping intervals: both succeed.
-- Rejected pending booking does not reserve a slot.
-- Cancellation removes the lock entry and permits a later approval.
-- A customer cannot approve/reject another user's booking.
-- A manager cannot act on another vendor.
-- Forged or expired ID tokens are rejected.
-- A user cannot self-assign a privileged role.
-- Missing/invalid service duration fails closed.
-- Transaction retry/conflict behavior is tested.
-
-## Explicitly out of scope
+## Explicitly out of scope without separate approval
 
 - No edits to `main`.
 - No edits to production Firestore rules or data.
 - No deployment to Cloudflare or Firebase.
-- No billing-plan upgrade.
-- No secrets or service-account JSON in this repository.
+- No billing-plan upgrade, paid API enablement, or paid resource creation.
+- No service-account private keys, secrets, or credentials committed to this repository.
 
-## Decision
-
-Do not connect the prototype to the real `moshtariar-test-2026` Firestore until the security gate and integration tests pass. If the Worker approach cannot meet security and runtime constraints, stop and choose another architecture rather than weakening Firestore rules.
