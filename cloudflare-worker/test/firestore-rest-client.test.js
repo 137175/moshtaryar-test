@@ -66,9 +66,9 @@ test("rejects missing credentials and malformed transaction inputs before networ
     getAccessToken: async () => "token",
     fetchImpl: async () => { calls += 1; return response({}); }
   });
-  await assert.rejects(() => validClient.getDocument("vendors/v1", ""), /transaction is required/);
-  await assert.rejects(() => validClient.runQuery([], "tx"), /structuredQuery must be an object/);
-  await assert.rejects(() => validClient.commit([], "tx"), /writes must be a non-empty array/);
+  assert.throws(() => validClient.getDocument("vendors/v1", ""), /transaction is required/);
+  assert.throws(() => validClient.runQuery([], "tx"), /structuredQuery must be an object/);
+  assert.throws(() => validClient.commit([], "tx"), /writes must be a non-empty array/);
   assert.equal(calls, 0);
 });
 
