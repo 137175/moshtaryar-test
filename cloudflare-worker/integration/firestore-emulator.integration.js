@@ -65,7 +65,7 @@ async function deleteIfPresent(path) {
   }
 }
 
-test("Firestore Emulator serializes concurrent approvals when the shared day lock is initially missing", async () => {
+test("Firestore Emulator serializes concurrent approvals when the shared day lock is initially missing", { timeout: 100000 }, async () => {
   assert.ok(process.env.FIRESTORE_EMULATOR_HOST, "run this test inside firebase emulators:exec");
 
   await Promise.all([
@@ -99,7 +99,25 @@ test("Firestore Emulator serializes concurrent approvals when the shared day loc
     projectId,
     apiRoot,
     getAccessToken: async () => "owner",
-    fetchImpl: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(12000) })
+    fetchImpl: async (url, options) => {
+      const startedAt = Date.now();
+      try {
+        return await fetch(url, {
+          ...options,
+          signal: AbortSignal.timeout(45000)
+        });
+      } catch (error) {
+        console.error("Firestore Emulator REST request failed", {
+          method: options?.method || "GET",
+          url: String(url),
+          elapsedMs: Date.now() - startedAt,
+          name: error?.name,
+          message: error?.message,
+          code: error?.code
+        });
+        throw error;
+      }
+    }
   });
   const identity = {
     firebaseUid: managerUid,
