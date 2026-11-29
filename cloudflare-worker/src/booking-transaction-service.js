@@ -67,6 +67,45 @@ function validDate(value) {
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
+
+const PENDING_BOOKING_STATUS = "در انتظار تأیید";
+const REJECTED_BOOKING_STATUS = "رد شده";
+const CONFIRMED_BOOKING_STATUSES = new Set(["تأیید شده", "تایید شده", "approved", "confirmed"]);
+
+function firestoreUpdateWrite(name, fields, transforms = []) {
+  const write = {
+    update: { name, fields: encodeFields(fields) },
+    updateMask: { fieldPaths: Object.keys(fields) }
+  };
+  if (transforms.length) write.updateTransforms = transforms;
+  return write;
+}
+
+async function readBookingInTransaction(client, id, transaction) {
+  try {
+    return documentData(await client.getDocument(`bookings/${id}`, transaction));
+  } catch (error) {
+    if (error?.status === 404) fail("Booking was not found", "NOT_FOUND");
+    throw error;
+  }
+}
+
+async function readManagerContext(client, identity, vendorId, transaction) {
+  const [userDocument, vendorDocument] = await Promise.all([
+    client.getDocument(`users/${safeId(identity?.firebaseUid, "identity.firebaseUid")}`, transaction),
+    client.getDocument(`vendors/${vendorId}`, transaction)
+  ]);
+  return { user: documentData(userDocument), vendor: documentData(vendorDocument) };
+}
+
+function validateTransactionClient(client) {
+  if (!client || typeof client.beginTransaction !== "function" ||
+      typeof client.getDocument !== "function" || typeof client.commit !== "function" ||
+      typeof client.rollback !== "function") {
+    throw new TypeError("A Firestore REST transaction client is required");
+  }
+}
+
 /**
  * Executes approval using one Firestore REST read-write transaction.
  * client must be createFirestoreRestClient(); identity must come from the
@@ -168,6 +207,132 @@ export async function approveBookingWithFirestore({ client, projectId, identity,
     const result = await client.commit(writes, transaction);
     committed = true;
     return { ok: true, bookingId: id, status: plan.bookingUpdate.status, commitTime: result?.commitTime || null };
+  } catch (error) {
+    if (transaction && !committed) {
+      try { await client.rollback(transaction); } catch { /* preserve original failure */ }
+    }
+    throw error;
+  }
+}
+
+
+/**
+ * Reject a pending booking. Mirrors the current Functions policy:
+ * only the assigned manager/owner or a super-admin may reject.
+ */
+export async function rejectBookingWithFirestore({ client, projectId, identity, bookingId }) {
+  validateTransactionClient(client);
+  const project = safeId(projectId, "projectId");
+  const id = safeId(bookingId, "bookingId");
+  safeId(identity?.firebaseUid, "identity.firebaseUid");
+  const root = `projects/${project}/databases/(default)/documents`;
+  let transaction;
+  let committed = false;
+  try {
+    const started = await client.beginTransaction();
+    transaction = started?.transaction;
+    if (typeof transaction !== "string" || !transaction) fail("Firestore did not return a transaction ID");
+    const booking = await readBookingInTransaction(client, id, transaction);
+    const vendorId = safeId(booking.vendorId, "booking.vendorId");
+    const { user, vendor } = await readManagerContext(client, identity, vendorId, transaction);
+    authorizeBookingManagerContext({ identity, user, vendor, booking });
+    if (booking.status !== PENDING_BOOKING_STATUS) {
+      fail("Only a pending booking can be rejected", "FAILED_PRECONDITION");
+    }
+    const name = `${root}/bookings/${encodeURIComponent(id)}`;
+    const writes = [firestoreUpdateWrite(name, {
+      status: REJECTED_BOOKING_STATUS,
+      rejectedBy: identity.firebaseUid
+    }, [
+      { fieldPath: "rejectedAt", setToServerValue: "REQUEST_TIME" },
+      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+    ])];
+    const result = await client.commit(writes, transaction);
+    committed = true;
+    return { ok: true, bookingId: id, status: REJECTED_BOOKING_STATUS, commitTime: result?.commitTime || null };
+  } catch (error) {
+    if (transaction && !committed) {
+      try { await client.rollback(transaction); } catch { /* preserve original failure */ }
+    }
+    throw error;
+  }
+}
+
+/**
+ * Cancel a pending or confirmed booking for its customer or authorized manager.
+ * Confirmed bookings are removed from the shared vendor/day lock atomically.
+ */
+export async function cancelBookingWithFirestore({ client, projectId, identity, bookingId }) {
+  validateTransactionClient(client);
+  const project = safeId(projectId, "projectId");
+  const id = safeId(bookingId, "bookingId");
+  const uid = safeId(identity?.firebaseUid, "identity.firebaseUid");
+  const root = `projects/${project}/databases/(default)/documents`;
+  let transaction;
+  let committed = false;
+  try {
+    const started = await client.beginTransaction();
+    transaction = started?.transaction;
+    if (typeof transaction !== "string" || !transaction) fail("Firestore did not return a transaction ID");
+    const booking = await readBookingInTransaction(client, id, transaction);
+    const vendorId = safeId(booking.vendorId, "booking.vendorId");
+    if (!validDate(booking.date)) fail("Booking date is invalid", "FAILED_PRECONDITION");
+
+    const isCustomer = booking.customerUid === uid;
+    const isConfirmed = CONFIRMED_BOOKING_STATUSES.has(String(booking.status || "").trim());
+    if (isCustomer) {
+      if (booking.status !== PENDING_BOOKING_STATUS && !isConfirmed) {
+        fail("Customer can only cancel their own pending or confirmed booking", "PERMISSION_DENIED");
+      }
+    } else {
+      const { user, vendor } = await readManagerContext(client, identity, vendorId, transaction);
+      authorizeBookingManagerContext({ identity, user, vendor, booking });
+      if (booking.status !== PENDING_BOOKING_STATUS && !isConfirmed) {
+        fail("Booking status cannot be cancelled", "FAILED_PRECONDITION");
+      }
+    }
+
+    const writes = [];
+    if (isConfirmed) {
+      const lockId = `${vendorId}__${booking.date}`;
+      let lockDocument = null;
+      try {
+        lockDocument = await client.getDocument(`bookingLocks/${lockId}`, transaction);
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+      }
+      if (lockDocument) {
+        const lock = documentData(lockDocument);
+        const entries = Array.isArray(lock.entries)
+          ? lock.entries.filter(entry => entry && entry.bookingId !== id)
+          : [];
+        const lockName = `${root}/bookingLocks/${encodeURIComponent(lockId)}`;
+        if (entries.length) {
+          writes.push(firestoreUpdateWrite(lockName, {
+            vendorId,
+            date: booking.date,
+            entries,
+            bookingIds: entries.map(entry => entry.bookingId)
+          }, [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }]));
+        } else {
+          writes.push({ delete: lockName });
+        }
+      }
+    }
+
+    const status = isCustomer ? "لغو شده توسط مشتری" : "لغو شده توسط آرایشگر";
+    const bookingName = `${root}/bookings/${encodeURIComponent(id)}`;
+    writes.push(firestoreUpdateWrite(bookingName, {
+      status,
+      cancelledBy: uid
+    }, [
+      { fieldPath: "cancelledAt", setToServerValue: "REQUEST_TIME" },
+      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+    ]));
+
+    const result = await client.commit(writes, transaction);
+    committed = true;
+    return { ok: true, bookingId: id, status, commitTime: result?.commitTime || null };
   } catch (error) {
     if (transaction && !committed) {
       try { await client.rollback(transaction); } catch { /* preserve original failure */ }
