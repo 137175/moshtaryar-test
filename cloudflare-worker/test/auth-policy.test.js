@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateIdentityClaims, authorizeBookingManagerContext } from "../src/auth-policy.js";
+import {
+  validateIdentityClaims,
+  authorizeBookingManagerContext,
+  assertVendorApprovedForBookingApproval
+} from "../src/auth-policy.js";
 
 const NOW = 2_000_000_000;
 const config = {
@@ -60,13 +64,31 @@ const user = { uid: identity.firebaseUid, email: identity.email, role: "store_ma
 const vendor = { id: "vendor-1", status: "approved", managerUid: identity.firebaseUid, ownerUid: "other" };
 const booking = { id: "booking-1", vendorId: "vendor-1" };
 
-test("authorizes the current manager for a freshly-read approved vendor booking", () => {
+test("authorizes the current manager for a freshly-read vendor booking", () => {
   assert.deepEqual(authorizeBookingManagerContext({ identity, user, vendor, booking }), {
     uid: identity.firebaseUid, vendorId: "vendor-1", bookingId: "booking-1", isAdmin: false
   });
 });
 
-test("rejects mismatched profile, foreign manager, inactive vendor, and mismatched booking", () => {
+test("allows manager authorization for rejection/cancellation on an inactive vendor", () => {
+  const inactiveVendor = { ...vendor, status: "rejected" };
+  assert.deepEqual(authorizeBookingManagerContext({
+    identity, user, vendor: inactiveVendor, booking
+  }), {
+    uid: identity.firebaseUid, vendorId: "vendor-1", bookingId: "booking-1", isAdmin: false
+  });
+});
+
+test("requires an approved vendor specifically for booking approval", () => {
+  assert.doesNotThrow(() => assertVendorApprovedForBookingApproval(vendor));
+  for (const status of ["pending", "rejected", "archived", undefined]) {
+    assert.throws(() => assertVendorApprovedForBookingApproval({ ...vendor, status }), {
+      code: "FAILED_PRECONDITION"
+    });
+  }
+});
+
+test("rejects mismatched profile, foreign manager, and mismatched booking", () => {
   assert.throws(() => authorizeBookingManagerContext({
     identity, user: { ...user, email: "wrong@example.com" }, vendor, booking
   }), { code: "PERMISSION_DENIED" });
@@ -76,9 +98,6 @@ test("rejects mismatched profile, foreign manager, inactive vendor, and mismatch
   assert.throws(() => authorizeBookingManagerContext({
     identity, user, vendor: { ...vendor, managerUid: "other", ownerUid: "other" }, booking
   }), { code: "PERMISSION_DENIED" });
-  assert.throws(() => authorizeBookingManagerContext({
-    identity, user, vendor: { ...vendor, status: "rejected" }, booking
-  }), { code: "FAILED_PRECONDITION" });
   assert.throws(() => authorizeBookingManagerContext({
     identity, user, vendor, booking: { ...booking, vendorId: "another-vendor" }
   }), { code: "PERMISSION_DENIED" });
