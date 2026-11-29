@@ -1,3 +1,4 @@
+// Mock-only transport tests: no real Firebase project or credentials are contacted.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createFirestoreRestClient } from "../src/firestore-rest-client.js";
