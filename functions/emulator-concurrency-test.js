@@ -1,7 +1,7 @@
 // Emulator integration test: two simultaneous approvals for the same slot.
 // Run only while Auth, Firestore, and Functions emulators are running.
 // This script refuses to run unless the project ID is the isolated demo project.
-const PROJECT_ID = 'demo-moshtaryar-emulator';
+const PROJECT_ID = 'demo-moshtariar-emulator';
 if (process.env.GCLOUD_PROJECT && process.env.GCLOUD_PROJECT !== PROJECT_ID) {
   throw new Error(`Refusing unexpected project: ${process.env.GCLOUD_PROJECT}`);
 }
