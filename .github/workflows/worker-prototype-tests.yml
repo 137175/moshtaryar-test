@@ -48,11 +48,15 @@ jobs:
           java-version: 21
       - name: Install Functions dependencies
         run: npm install --prefix functions --no-audit --no-fund
+      - name: Install Worker dependencies
+        run: npm install --prefix cloudflare-worker --no-audit --no-fund
       - name: Install Firebase CLI
         run: npm install --global firebase-tools --no-audit --no-fund
-      - name: Test Auth and Firestore transaction concurrency in isolated emulators
+      - name: Test Functions and Worker transactions against isolated emulators
         run: >-
           firebase emulators:exec
           --project demo-moshtariar-emulator
           --only auth,firestore,functions
-          "node functions/emulator-concurrency-test.js && node functions/emulator-booking-policy-test.js"
+          "node functions/emulator-concurrency-test.js &&
+          node functions/emulator-booking-policy-test.js &&
+          GCLOUD_PROJECT=demo-moshtariar-emulator node --test cloudflare-worker/test/firestore-emulator.integration.test.js"
