@@ -50,6 +50,9 @@ test("reads identity, vendor, booking and same-day bookings in one transaction t
   assert.equal(result.ok, true);
   assert.equal(result.status, "تأیید شده");
   assert.equal(calls[0], "begin");
+  assert.ok(calls.some(call => Array.isArray(call) && call[0] === "get" &&
+    call[1] === "bookingLocks/v-1__2026-11-30" && call[2] === "tx-1"),
+    "shared vendor/day lock must be read in the transaction");
   const commit = calls.find(call => Array.isArray(call) && call[0] === "commit");
   assert.ok(commit);
   assert.equal(commit[1].length, 2);
