@@ -1,4 +1,5 @@
 import { planBookingApproval } from "./booking-transaction-policy.js";
+import { authorizeBookingManagerContext } from "./auth-policy.js";
 
 function fail(message, code = "FAILED_PRECONDITION") {
   const error = new Error(message);
