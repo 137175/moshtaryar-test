@@ -2,7 +2,7 @@ const API_ROOT = "https://firestore.googleapis.com/v1";
 
 function requiredString(value, name) {
   if (typeof value !== "string" || !value.trim()) {
-    throw new TypeError(`${name} is required`);
+    throw new TypeError(\`\${name} is required\`);
   }
   return value.trim();
 }
@@ -33,23 +33,23 @@ export function createFirestoreRestClient({
     throw new TypeError("fetchImpl must be a function");
   }
   const database = requiredString(databaseId, "databaseId");
-  const root = requiredString(apiRoot, "apiRoot").replace(/\\/+$/, "");
+  const root = requiredString(apiRoot, "apiRoot").replace(/\/+$/, "");
   const parsedRoot = new URL(root);
   if (parsedRoot.protocol !== "https:" && parsedRoot.hostname !== "127.0.0.1" &&
       parsedRoot.hostname !== "localhost") {
     throw new TypeError("apiRoot must use HTTPS except for a local emulator");
   }
-  const documentsRoot = `${root}/projects/${encodeURIComponent(project)}/databases/${encodeURIComponent(database)}/documents`;
+  const documentsRoot = \`\${root}/projects/\${encodeURIComponent(project)}/databases/\${encodeURIComponent(database)}/documents\`;
 
   async function request(path, { method = "GET", body, transaction } = {}) {
     const token = requiredString(await getAccessToken(), "OAuth access token");
-    const url = new URL(`${documentsRoot}${path}`);
+    const url = new URL(\`\${documentsRoot}\${path}\`);
     if (transaction) url.searchParams.set("transaction", transaction);
 
     const response = await fetchImpl(url.toString(), {
       method,
       headers: {
-        authorization: `Bearer ${token}`,
+        authorization: \`Bearer \${token}\`,
         ...(body === undefined ? {} : { "content-type": "application/json" })
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
@@ -65,7 +65,7 @@ export function createFirestoreRestClient({
       }
     }
     if (!response.ok) {
-      const error = new Error(data?.error?.message || `Firestore REST request failed (${response.status})`);
+      const error = new Error(data?.error?.message || \`Firestore REST request failed (\${response.status})\`);
       error.status = response.status;
       error.firestoreStatus = data?.error?.status;
       throw error;
@@ -84,7 +84,7 @@ export function createFirestoreRestClient({
     getDocument(documentPath, transaction) {
       const path = requiredString(documentPath, "documentPath");
       const tx = requiredString(transaction, "transaction");
-      return request(`/${encodePath(path)}`, { transaction: tx });
+      return request(\`/\${encodePath(path)}\`, { transaction: tx });
     },
 
     runQuery(structuredQuery, transaction) {
