@@ -26,7 +26,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Run isolated Worker booking logic tests
+      - name: Install Worker dependencies
+        run: npm install --prefix cloudflare-worker --no-audit --no-fund
+      - name: Run isolated Worker booking and JWT signature tests
         run: npm --prefix cloudflare-worker test
 
   firebase-emulator-concurrency:
@@ -51,6 +53,6 @@ jobs:
       - name: Test Auth and Firestore transaction concurrency in isolated emulators
         run: >-
           firebase emulators:exec
-          --project demo-moshtaryar-emulator
+          --project demo-moshtariar-emulator
           --only auth,firestore,functions
           "node functions/emulator-concurrency-test.js && node functions/emulator-booking-policy-test.js"
