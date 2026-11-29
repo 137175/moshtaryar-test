@@ -14,15 +14,16 @@ function encodePath(path) {
 /**
  * Minimal Firestore REST transaction transport.
  *
- * This module is deliberately not wired into the Worker request handler.
- * Callers must provide a short-lived OAuth token provider and implement
- * all authorization and booking invariants before using privileged writes.
+ * apiRoot is injectable for local Firestore Emulator integration tests.
+ * Production callers must use the default Google API endpoint and supply
+ * a short-lived OAuth token provider.
  */
 export function createFirestoreRestClient({
   projectId,
   getAccessToken,
   fetchImpl = fetch,
-  databaseId = "(default)"
+  databaseId = "(default)",
+  apiRoot = API_ROOT
 }) {
   const project = requiredString(projectId, "projectId");
   if (typeof getAccessToken !== "function") {
@@ -32,7 +33,13 @@ export function createFirestoreRestClient({
     throw new TypeError("fetchImpl must be a function");
   }
   const database = requiredString(databaseId, "databaseId");
-  const documentsRoot = `${API_ROOT}/projects/${encodeURIComponent(project)}/databases/${encodeURIComponent(database)}/documents`;
+  const root = requiredString(apiRoot, "apiRoot").replace(/\\/+$/, "");
+  const parsedRoot = new URL(root);
+  if (parsedRoot.protocol !== "https:" && parsedRoot.hostname !== "127.0.0.1" &&
+      parsedRoot.hostname !== "localhost") {
+    throw new TypeError("apiRoot must use HTTPS except for a local emulator");
+  }
+  const documentsRoot = `${root}/projects/${encodeURIComponent(project)}/databases/${encodeURIComponent(database)}/documents`;
 
   async function request(path, { method = "GET", body, transaction } = {}) {
     const token = requiredString(await getAccessToken(), "OAuth access token");
