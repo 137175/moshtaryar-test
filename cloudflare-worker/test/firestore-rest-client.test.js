@@ -19,6 +19,7 @@ test("runs Firestore REST transaction requests with one transaction ID", async (
     fetchImpl: async (url, init) => {
       calls.push({ url: new URL(url), init });
       if (url.includes(":beginTransaction")) return response({ transaction: "tx-123" });
+      if (url.includes(":batchGet")) return response([{ found: { name: "projects/moshtariar-test-2026/databases/(default)/documents/vendors/vendor-1" } }]);
       if (url.includes(":runQuery")) return response([{ document: { name: "sample" } }]);
       if (url.includes(":commit")) return response({ writeResults: [{}] });
       if (url.includes(":rollback")) return response({});
@@ -42,11 +43,15 @@ test("runs Firestore REST transaction requests with one transaction ID", async (
   for (const call of calls) {
     assert.equal(call.init.headers.authorization, "Bearer short-lived-test-token");
   }
-  assert.equal(calls[1].url.searchParams.get("transaction"), "tx-123");
+  assert.equal(JSON.parse(calls[1].init.body).transaction, "tx-123");
+  assert.deepEqual(JSON.parse(calls[1].init.body).documents, [
+    "https://firestore.googleapis.com/v1/projects/moshtariar-test-2026/databases/(default)/documents/vendors/vendor-1"
+  ]);
   assert.equal(JSON.parse(calls[2].init.body).transaction, "tx-123");
   assert.equal(JSON.parse(calls[3].init.body).transaction, "tx-123");
   assert.equal(JSON.parse(calls[4].init.body).transaction, "tx-123");
   assert.equal(calls[0].url.pathname.endsWith("/documents:beginTransaction"), true);
+  assert.equal(calls[1].url.pathname.endsWith("/documents:batchGet"), true);
   assert.equal(calls[3].url.pathname.endsWith("/documents:commit"), true);
 });
 
